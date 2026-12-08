@@ -293,6 +293,7 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
       `SELECT
          ${dateBasisExpr} AS report_date,
          c.name AS customer_name,
+         c.phone AS customer_phone,
          co.stage AS order_stage,
          co.city, co.pincode, co.state,
          items_agg.item_names,
@@ -329,6 +330,7 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
       { header: "Date", key: "report_date", width: 18 },
       { header: "Stage", key: "order_stage", width: 14 },
       { header: "Customer Name", key: "customer_name", width: 24 },
+      { header: "Mobile Number", key: "customer_phone", width: 16 },
       { header: "City", key: "city", width: 16 },
       { header: "Pincode", key: "pincode", width: 10 },
       { header: "State", key: "state", width: 16 },
@@ -350,6 +352,7 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
         report_date: row.report_date ? row.report_date.split("T")[0] : "",
         order_stage: row.order_stage || "",
         customer_name: row.customer_name,
+        customer_phone: row.customer_phone || "",
         city: row.city || "",
         pincode: row.pincode || "",
         state: row.state || "",
