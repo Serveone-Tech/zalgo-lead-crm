@@ -117,7 +117,20 @@ export default function WhatsAppEmbeddedSignup({ onConnected }) {
           config_id: configId,
           response_type: "code",
           override_default_response_type: true,
-          extras: { setup: {}, featureType: "whatsapp_business_app_onboarding", sessionInfoVersion: "3" },
+          // Without a business_id, Meta's signup popup auto-creates a brand
+          // new Business for every connect and parks the WABA under THAT
+          // business instead of ours — the new WABA then shows up as
+          // visible/shareable from our Business Manager, but calls like
+          // phone_number/register fail with "(#100) Need either permission
+          // on WhatsApp Business Account or owner business" because our
+          // System User only has shared access, not ownership. Passing our
+          // own Business Manager ID here makes the popup create the WABA
+          // directly under it instead.
+          extras: {
+            setup: { business_id: process.env.NEXT_PUBLIC_META_BUSINESS_ID },
+            featureType: "whatsapp_business_app_onboarding",
+            sessionInfoVersion: "3",
+          },
         },
       );
     } catch (e) {
