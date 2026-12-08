@@ -58,7 +58,15 @@ export default function WhatsAppEmbeddedSignup({ onConnected }) {
       } catch {
         return;
       }
-      if (data?.type === "WA_EMBEDDED_SIGNUP" && data?.event === "FINISH") {
+      // Meta sends "FINISH" when a brand-new WABA/number is created during
+      // this flow, but "FINISH_ONLY_WABA" when the flow instead reused an
+      // existing Business/WABA (e.g. the tenant's Facebook account already
+      // belongs to that Business) — missing this second event is the classic
+      // "popup shows success, but nothing gets connected" symptom.
+      if (
+        data?.type === "WA_EMBEDDED_SIGNUP" &&
+        (data?.event === "FINISH" || data?.event === "FINISH_ONLY_WABA")
+      ) {
         sessionInfo.current = {
           waba_id: data.data?.waba_id,
           phone_number_id: data.data?.phone_number_id,
