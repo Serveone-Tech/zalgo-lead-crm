@@ -61,8 +61,8 @@ router.get('/users', superadminAuth, async (req, res) => {
         s.razorpay_customer_id, s.razorpay_subscription_id,
         s.past_due_since, s.cancel_at_period_end,
         p.id as plan_id, p.name as plan_name, p.price_monthly, p.max_employees,
-        (SELECT COUNT(*) FROM leads l WHERE l.user_id=u.id) as lead_count,
-        (SELECT COUNT(*) FROM customers c WHERE c.user_id=u.id) as customer_count,
+        (SELECT COUNT(*) FROM leads l WHERE l.user_id=u.id AND l.deleted_at IS NULL) as lead_count,
+        (SELECT COUNT(*) FROM customers c WHERE c.user_id=u.id AND c.deleted_at IS NULL) as customer_count,
         (SELECT COUNT(*) FROM users e WHERE e.parent_id=u.id) as employee_count,
         (SELECT COALESCE(SUM(seats_added),0) FROM employee_addon_purchases
           WHERE user_id=u.id AND status='paid' AND (expires_at IS NULL OR expires_at > NOW())) as purchased_seats,

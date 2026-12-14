@@ -20,9 +20,13 @@ try {
 const router = express.Router();
 
 // Sub-accounts without view_all_leads only see leads assigned to them.
+// Every caller of this also gets `deleted_at IS NULL` for free — a
+// soft-deleted (trashed) lead is excluded from every listing/count query
+// that goes through here, which is nearly all of them, without having to
+// repeat the condition at each call site.
 const visibilityClause = (req, paramIndex) => {
-  if (isOwner(req) || hasPermission(req, "view_all_leads")) return { clause: "", params: [] };
-  return { clause: ` AND assigned_to=$${paramIndex}`, params: [req.user.id] };
+  if (isOwner(req) || hasPermission(req, "view_all_leads")) return { clause: " AND deleted_at IS NULL", params: [] };
+  return { clause: ` AND assigned_to=$${paramIndex} AND deleted_at IS NULL`, params: [req.user.id] };
 };
 
 // Builds the WHERE clause + params shared by /paged and /matching-ids —
@@ -425,7 +429,7 @@ router.post("/", auth, requireSubscription, requirePlanFeature("core"), async (r
     // Enforce max_leads plan limit (-1 = unlimited)
     const maxLeads = req.subscription?.max_leads ?? -1;
     if (maxLeads > 0) {
-      const count = await pool.query("SELECT COUNT(*) FROM leads WHERE user_id=$1", [req.tenantId]);
+      const count = await pool.query("SELECT COUNT(*) FROM leads WHERE user_id=$1 AND deleted_at IS NULL", [req.tenantId]);
       if (parseInt(count.rows[0].count) >= maxLeads) {
         return res.status(403).json({
           error: "LEAD_LIMIT_REACHED",
@@ -760,7 +764,7 @@ router.delete("/bulk", auth, requireSubscription, requirePlanFeature("core"), as
     return res.status(403).json({ error: "Permission denied" });
   try {
     const result = await pool.query(
-      `DELETE FROM leads WHERE id = ANY($1::int[]) AND user_id=$2`,
+      `UPDATE leads SET deleted_at=NOW() WHERE id = ANY($1::int[]) AND user_id=$2 AND deleted_at IS NULL`,
       [lead_ids, req.tenantId],
     );
     res.json({ deleted: result.rowCount });
@@ -1028,18 +1032,74 @@ router.get("/ignored-followups/list", auth, requireSubscription, requirePlanFeat
   }
 });
 
-// DELETE lead
+// DELETE lead — soft delete (moves to Trash, see /trash below) so an
+// accidental delete is recoverable. Still scoped to this tenant +
+// deleted_at IS NULL so re-"deleting" an already-trashed lead is a no-op
+// rather than an error.
 router.delete("/:id", auth, requireSubscription, requirePlanFeature("core"), async (req, res) => {
   if (!isOwner(req) && !hasPermission(req, "delete_leads")) {
     return res.status(403).json({ error: "Permission denied" });
   }
   try {
-    await pool.query("DELETE FROM leads WHERE id=$1 AND user_id=$2", [
+    await pool.query("UPDATE leads SET deleted_at=NOW() WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL", [
       req.params.id,
       req.tenantId,
     ]);
     res.json({ success: true });
   } catch {
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+// ── Trash — owner-only. Deliberately placed right after the single DELETE
+// route above and BEFORE any other `/:id`-shaped route further down so
+// "trash" is never swallowed as a lead id.
+router.get("/trash/all", auth, requireSubscription, requirePlanFeature("core"), async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: "Permission denied" });
+  try {
+    const result = await pool.query(
+      `SELECT l.*, e.name AS assigned_name FROM leads l
+       LEFT JOIN users e ON e.id = l.assigned_to
+       WHERE l.user_id=$1 AND l.deleted_at IS NOT NULL
+       ORDER BY l.deleted_at DESC`,
+      [req.tenantId],
+    );
+    res.json(result.rows);
+  } catch (e) {
+    console.error("leads/trash failed:", e.message);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+router.put("/trash/:id/restore", auth, requireSubscription, requirePlanFeature("core"), async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: "Permission denied" });
+  try {
+    const result = await pool.query(
+      "UPDATE leads SET deleted_at=NULL WHERE id=$1 AND user_id=$2 AND deleted_at IS NOT NULL RETURNING id",
+      [req.params.id, req.tenantId],
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: "Lead not found in trash" });
+    res.json({ success: true });
+  } catch (e) {
+    console.error("leads/trash restore failed:", e.message);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+// Permanently removes a lead from trash — unlike the soft DELETE above,
+// this really is unrecoverable (cascades to lead_messages/lead_admin_notes
+// same as the old hard-delete always did).
+router.delete("/trash/:id", auth, requireSubscription, requirePlanFeature("core"), async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: "Permission denied" });
+  try {
+    const result = await pool.query(
+      "DELETE FROM leads WHERE id=$1 AND user_id=$2 AND deleted_at IS NOT NULL RETURNING id",
+      [req.params.id, req.tenantId],
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: "Lead not found in trash" });
+    res.json({ success: true });
+  } catch (e) {
+    console.error("leads/trash permanent-delete failed:", e.message);
     res.status(500).json({ error: "Server error" });
   }
 });

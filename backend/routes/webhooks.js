@@ -36,7 +36,7 @@ async function withinLeadLimit(tenantId) {
   );
   const maxLeads = sub.rows[0]?.max_leads ?? -1;
   if (maxLeads <= 0) return true; // unlimited or no plan row found — don't block
-  const count = await pool.query("SELECT COUNT(*) FROM leads WHERE user_id=$1", [tenantId]);
+  const count = await pool.query("SELECT COUNT(*) FROM leads WHERE user_id=$1 AND deleted_at IS NULL", [tenantId]);
   return parseInt(count.rows[0].count) < maxLeads;
 }
 

@@ -32,7 +32,7 @@ async function findDuplicateLeadByPhone(tenantId, phone, excludeId = null, db = 
   const key = phoneKey(phone);
   if (!key) return null;
   const params = [tenantId, key];
-  let query = `SELECT id, name FROM leads WHERE user_id=$1
+  let query = `SELECT id, name FROM leads WHERE user_id=$1 AND deleted_at IS NULL
                AND right(regexp_replace(phone, '\\D', '', 'g'), 10) = $2
                AND regexp_replace(phone, '\\D', '', 'g') != ''`;
   if (excludeId) {

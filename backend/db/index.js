@@ -1069,6 +1069,27 @@ const initDB = async () => {
     for (const q of alterSubscriptionsBilling) {
       await client.query(q).catch((e) => console.log("alter skip:", e.message));
     }
+
+    // ── Trash / restore for Leads and Customers — a soft "delete" just
+    // stamps this instead of removing the row, so nothing is lost to an
+    // accidental delete. Every normal listing/count query for leads and
+    // customers already funnels through routes/leads.js and
+    // routes/customers.js's own `visibilityClause`, which both now add
+    // `deleted_at IS NULL` — see those files for the full reasoning.
+    const alterTrash = [
+      `ALTER TABLE leads ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP`,
+      `ALTER TABLE customers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP`,
+    ];
+    for (const q of alterTrash) {
+      await client.query(q).catch((e) => console.log("alter skip:", e.message));
+    }
+    await client
+      .query(`CREATE INDEX IF NOT EXISTS idx_leads_deleted_at ON leads(deleted_at) WHERE deleted_at IS NOT NULL`)
+      .catch((e) => console.log("index skip:", e.message));
+    await client
+      .query(`CREATE INDEX IF NOT EXISTS idx_customers_deleted_at ON customers(deleted_at) WHERE deleted_at IS NOT NULL`)
+      .catch((e) => console.log("index skip:", e.message));
+
     await client
       .query(`ALTER TABLE employee_addon_purchases ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP`)
       .catch((e) => console.log("alter skip:", e.message));

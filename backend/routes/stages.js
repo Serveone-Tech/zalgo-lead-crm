@@ -131,7 +131,7 @@ router.delete('/:id', auth, requireSubscription, requirePlanFeature("core"), asy
     if (stageRow.rows.length === 0) return res.status(404).json({ error: 'Stage not found' });
     const stageName = stageRow.rows[0].name;
     const leadsUsing = await pool.query(
-      'SELECT COUNT(*) FROM leads WHERE user_id=$1 AND stage=$2',
+      'SELECT COUNT(*) FROM leads WHERE user_id=$1 AND stage=$2 AND deleted_at IS NULL',
       [req.tenantId, stageName]
     );
     const leadsCount = parseInt(leadsUsing.rows[0].count);

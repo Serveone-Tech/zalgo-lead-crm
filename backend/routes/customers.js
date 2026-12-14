@@ -18,9 +18,13 @@ const router = express.Router();
 // with no override at all, which blocked roles like a dispatch/ops
 // employee who needs every order to ship/invoice but has none personally
 // assigned to them.)
+// Every caller of this also gets `c.deleted_at IS NULL` for free — a
+// soft-deleted (trashed) customer is excluded from every listing/count
+// query that goes through here (customerAggCTE, GET/UPDATE/DELETE by id,
+// bulk-delete) without having to repeat the condition at each call site.
 const visibilityClause = (req, paramIndex) => {
-  if (isOwner(req) || hasPermission(req, "view_all_customers")) return { clause: "", params: [] };
-  return { clause: ` AND c.assigned_to=$${paramIndex}`, params: [req.user.id] };
+  if (isOwner(req) || hasPermission(req, "view_all_customers")) return { clause: " AND c.deleted_at IS NULL", params: [] };
+  return { clause: ` AND c.assigned_to=$${paramIndex} AND c.deleted_at IS NULL`, params: [req.user.id] };
 };
 
 // Shared aggregation — same shape the old full-fetch GET / used, now reused
@@ -624,11 +628,14 @@ router.put("/:id", auth, requirePermission("manage_customers"), async (req, res)
   }
 });
 
-// DELETE customer
+// DELETE customer — soft delete (moves to Trash, see /trash below) so an
+// accidental delete is recoverable. Their orders stay exactly as they are
+// (not trashed themselves) — restoring the customer brings those orders
+// back into view too, since they were never touched.
 router.delete("/:id", auth, requirePermission("delete_customers"), async (req, res) => {
   try {
     const vis = visibilityClause(req, 3);
-    await pool.query(`DELETE FROM customers c WHERE id=$1 AND user_id=$2${vis.clause}`, [
+    await pool.query(`UPDATE customers c SET deleted_at=NOW() WHERE id=$1 AND user_id=$2${vis.clause}`, [
       req.params.id,
       req.tenantId,
       ...vis.params,
@@ -639,8 +646,7 @@ router.delete("/:id", auth, requirePermission("delete_customers"), async (req, r
   }
 });
 
-// POST bulk delete — same permanent delete as the single-customer route
-// above (no trash/undo for customers themselves, only orders have that),
+// POST bulk delete — same soft delete as the single-customer route above,
 // just applied to a whole list-page selection at once. POST (not DELETE)
 // so the id list can travel safely in the body.
 router.post("/bulk-delete", auth, requirePermission("delete_customers"), async (req, res) => {
@@ -651,12 +657,65 @@ router.post("/bulk-delete", auth, requirePermission("delete_customers"), async (
   try {
     const vis = visibilityClause(req, 3);
     const result = await pool.query(
-      `DELETE FROM customers c WHERE id=ANY($1) AND user_id=$2${vis.clause} RETURNING id`,
+      `UPDATE customers c SET deleted_at=NOW() WHERE id=ANY($1) AND user_id=$2${vis.clause} RETURNING id`,
       [ids, req.tenantId, ...vis.params],
     );
     res.json({ success: true, deleted: result.rows.length });
   } catch (e) {
     console.error(e.message);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+// ── Customer Trash — owner-only, and BEFORE /:id (further up this file)
+// isn't a concern here since these all have an extra path segment past
+// "/trash", same reasoning as the existing /trash/orders routes above.
+router.get("/trash/all", auth, requireSubscription, requirePlanFeature("customers"), async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: "Permission denied" });
+  try {
+    const result = await pool.query(
+      `SELECT c.*, u.name AS assigned_to_name FROM customers c
+       LEFT JOIN users u ON u.id = c.assigned_to
+       WHERE c.user_id=$1 AND c.deleted_at IS NOT NULL
+       ORDER BY c.deleted_at DESC`,
+      [req.tenantId],
+    );
+    res.json(result.rows);
+  } catch (e) {
+    console.error("customers/trash failed:", e.message);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+router.put("/trash/:id/restore", auth, requireSubscription, requirePlanFeature("customers"), async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: "Permission denied" });
+  try {
+    const result = await pool.query(
+      "UPDATE customers SET deleted_at=NULL WHERE id=$1 AND user_id=$2 AND deleted_at IS NOT NULL RETURNING id",
+      [req.params.id, req.tenantId],
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: "Customer not found in trash" });
+    res.json({ success: true });
+  } catch (e) {
+    console.error("customers/trash restore failed:", e.message);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+// Permanently removes a customer from trash — their orders cascade-delete
+// with them (customer_orders.customer_id is ON DELETE CASCADE), same as
+// the old hard-delete always did.
+router.delete("/trash/:id", auth, requireSubscription, requirePlanFeature("customers"), async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: "Permission denied" });
+  try {
+    const result = await pool.query(
+      "DELETE FROM customers WHERE id=$1 AND user_id=$2 AND deleted_at IS NOT NULL RETURNING id",
+      [req.params.id, req.tenantId],
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: "Customer not found in trash" });
+    res.json({ success: true });
+  } catch (e) {
+    console.error("customers/trash permanent-delete failed:", e.message);
     res.status(500).json({ error: "Server error" });
   }
 });

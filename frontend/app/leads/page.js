@@ -9,7 +9,7 @@ import OrderFulfillmentModal from "../../components/OrderFulfillmentModal";
 import WhatsAppChatModal from "../../components/WhatsAppChatModal";
 import SendToSelectedModal from "../../components/SendToSelectedModal";
 import Pagination from "../../components/Pagination";
-import { Upload, Plus, Calendar } from "lucide-react";
+import { Upload, Plus, Calendar, Trash2 } from "lucide-react";
 import {
   STAGE_COLORS,
   STAGES as FALLBACK_STAGES,
@@ -279,7 +279,7 @@ function LeadsContent() {
   const deleteLead = async (id) => {
     const ok = await confirmDialog({
       title: "Delete Lead",
-      message: "This will permanently delete this lead. This cannot be undone.",
+      message: "This lead will be moved to Trash — you can restore it later if this was a mistake.",
       confirmLabel: "Delete Lead",
       danger: true,
       onConfirm: async () => {
@@ -395,7 +395,7 @@ function LeadsContent() {
     const count = selected.size;
     await confirmDialog({
       title: "Delete Leads",
-      message: `This will permanently delete ${count} selected lead${count !== 1 ? "s" : ""}. This cannot be undone.`,
+      message: `${count} selected lead${count !== 1 ? "s" : ""} will be moved to Trash — you can restore them later if this was a mistake.`,
       confirmLabel: `Delete ${count} Lead${count !== 1 ? "s" : ""}`,
       danger: true,
       onConfirm: async () => {
@@ -403,7 +403,7 @@ function LeadsContent() {
         const { data } = await api.delete("/leads/bulk", {
           data: { lead_ids: Array.from(selected) },
         });
-        showToast(`✓ ${data.deleted} lead${data.deleted !== 1 ? "s" : ""} deleted.`);
+        showToast(`✓ ${data.deleted} lead${data.deleted !== 1 ? "s" : ""} moved to Trash.`);
         clearSelection();
         load();
         loadStats();
@@ -527,6 +527,27 @@ function LeadsContent() {
               </button>
             ))}
           </div>
+          {isOwnerUser(user) && (
+            <button
+              onClick={() => router.push("/leads/trash")}
+              style={{
+                background: "transparent",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+                padding: "9px 16px",
+                fontFamily: "var(--font-main)",
+                fontWeight: 600,
+                fontSize: 13,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <Trash2 size={15} /> Trash
+            </button>
+          )}
           {canBulkUpload && (
             <button
               onClick={() => setBulkOpen(true)}

@@ -1525,8 +1525,8 @@ export default function CustomersPage() {
               Delete customer?
             </h2>
             <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5, marginBottom: 22 }}>
-              This will permanently delete <strong>{confirmDelete.name}</strong> and all their
-              payment records, orders, and history. This action cannot be undone.
+              <strong>{confirmDelete.name}</strong> will be moved to Trash, along with their payment
+              records, orders, and history — you can restore them from Trash later if this was a mistake.
             </p>
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
               <button
@@ -1624,8 +1624,9 @@ export default function CustomersPage() {
               Delete {selectedIds.size} customer{selectedIds.size !== 1 ? "s" : ""}?
             </h2>
             <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5, marginBottom: 22 }}>
-              This will permanently delete all {selectedIds.size} selected customer{selectedIds.size !== 1 ? "s" : ""}{" "}
-              and their payment records, orders, and history. This action cannot be undone.
+              All {selectedIds.size} selected customer{selectedIds.size !== 1 ? "s" : ""} will be moved to
+              Trash, along with their payment records, orders, and history — you can restore them from
+              Trash later if this was a mistake.
             </p>
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
               <button
