@@ -641,27 +641,51 @@ router.put("/bulk-category", auth, requireSubscription, requirePlanFeature("core
   }
 });
 
-// GET export a set of selected leads to Excel — visibilityClause still
-// applies, so an employee without view_all_leads can only ever export
-// leads actually assigned to them, same as every other leads listing.
+// GET export leads to Excel — either an explicit `lead_ids` selection (the
+// Leads page's checkbox-driven "Export Selected"), or, with no lead_ids,
+// every lead matching the normal filter params (stage/platform/search/
+// assignee/etc. — see buildLeadFilterClause) so a report like "export all
+// of Priya's Lost leads" doesn't require selecting hundreds of rows by
+// hand across pages first. visibilityClause still applies either way, so
+// an employee without view_all_leads can only ever export leads actually
+// assigned to them, same as every other leads listing.
 router.get("/export-excel", auth, requireSubscription, requirePlanFeature("core"), async (req, res) => {
   const ids = (req.query.lead_ids || "")
     .toString()
     .split(",")
     .map((s) => parseInt(s.trim()))
     .filter((n) => !isNaN(n));
-  if (ids.length === 0) return res.status(400).json({ error: "No leads selected" });
   try {
-    const vis = visibilityClause(req, 3);
-    const result = await pool.query(
-      `SELECT l.*, e.name AS assigned_name, cat.name AS category_name
-       FROM leads l
-       LEFT JOIN users e ON e.id = l.assigned_to
-       LEFT JOIN lead_categories cat ON cat.id = l.category_id
-       WHERE l.user_id=$1 AND l.id = ANY($2::int[])${vis.clause}
-       ORDER BY l.created_at DESC`,
-      [req.tenantId, ids, ...vis.params],
-    );
+    let result;
+    if (ids.length > 0) {
+      const vis = visibilityClause(req, 3);
+      result = await pool.query(
+        `SELECT l.*, e.name AS assigned_name, cat.name AS category_name
+         FROM leads l
+         LEFT JOIN users e ON e.id = l.assigned_to
+         LEFT JOIN lead_categories cat ON cat.id = l.category_id
+         WHERE l.user_id=$1 AND l.id = ANY($2::int[])${vis.clause}
+         ORDER BY l.created_at DESC`,
+        [req.tenantId, ids, ...vis.params],
+      );
+    } else {
+      // The CTE keeps buildLeadFilterClause's bare (unaliased) column
+      // references working exactly as every other caller uses them — only
+      // the outer SELECT introduces the users/lead_categories joins, where
+      // everything is explicitly qualified, so there's no ambiguous
+      // "name" between leads.name and users.name.
+      const { where, params } = buildLeadFilterClause(req, req.query, 2);
+      result = await pool.query(
+        `WITH matched AS (SELECT * FROM leads WHERE ${where})
+         SELECT matched.*, e.name AS assigned_name, cat.name AS category_name
+         FROM matched
+         LEFT JOIN users e ON e.id = matched.assigned_to
+         LEFT JOIN lead_categories cat ON cat.id = matched.category_id
+         ORDER BY matched.created_at DESC`,
+        params,
+      );
+      if (result.rows.length === 0) return res.status(400).json({ error: "No leads match this filter" });
+    }
 
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Leads");

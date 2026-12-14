@@ -156,6 +156,34 @@ export default function ReportsPage() {
     }
   };
 
+  const viewStage = (stage) => {
+    router.push(`/leads?stage=${encodeURIComponent(stage)}`);
+  };
+
+  const [exportingStage, setExportingStage] = useState(null);
+  const exportStage = async (e, stage) => {
+    e.stopPropagation(); // don't also trigger the card's own onClick (viewStage)
+    setExportingStage(stage);
+    try {
+      const res = await api.get("/leads/export-excel", {
+        params: { stage },
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `leads-${stage.replace(/[^a-zA-Z0-9]+/g, "_")}-${new Date().toISOString().split("T")[0]}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      // The card itself stays put either way — no destructive state to
+      // roll back on a failed export.
+    }
+    setExportingStage(null);
+  };
+
   return (
     <div style={{ padding: "28px 32px" }}>
       {/* Header */}
@@ -332,14 +360,41 @@ export default function ReportsPage() {
                   return (
                     <div
                       key={stage}
+                      onClick={() => viewStage(stage)}
+                      title={`View all "${stage}" leads`}
                       style={{
                         background: sc.bg,
                         borderRadius: "var(--radius-sm)",
                         padding: "12px 14px",
+                        cursor: "pointer",
+                        position: "relative",
+                        transition: "transform 0.1s",
                       }}
+                      onMouseEnter={(e) => (e.currentTarget.style.transform = "translateY(-2px)")}
+                      onMouseLeave={(e) => (e.currentTarget.style.transform = "translateY(0)")}
                     >
-                      <div style={{ fontSize: 11, fontWeight: 700, color: sc.color, fontFamily: "var(--font-main)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {stage}
+                      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 6 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: sc.color, fontFamily: "var(--font-main)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {stage}
+                        </div>
+                        <button
+                          onClick={(e) => exportStage(e, stage)}
+                          disabled={exportingStage === stage}
+                          title={`Export all "${stage}" leads to Excel`}
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            color: sc.color,
+                            fontSize: 13,
+                            cursor: exportingStage === stage ? "not-allowed" : "pointer",
+                            opacity: exportingStage === stage ? 0.5 : 0.75,
+                            padding: 0,
+                            lineHeight: 1,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {exportingStage === stage ? "…" : "⬇"}
+                        </button>
                       </div>
                       <div style={{ fontSize: 22, fontWeight: 800, color: sc.color, fontFamily: "var(--font-main)", marginTop: 4 }}>
                         {cnt}
@@ -473,6 +528,12 @@ export default function ReportsPage() {
                                   return (
                                     <span
                                       key={stage}
+                                      onClick={() =>
+                                        router.push(
+                                          `/leads?stage=${encodeURIComponent(stage)}&assignee=${emp.id === null ? "__unassigned__" : emp.id}`,
+                                        )
+                                      }
+                                      title={`View ${emp.name}'s "${stage}" leads`}
                                       style={{
                                         background: sc.bg,
                                         color: sc.color,
@@ -482,6 +543,7 @@ export default function ReportsPage() {
                                         fontWeight: 700,
                                         fontFamily: "var(--font-main)",
                                         whiteSpace: "nowrap",
+                                        cursor: "pointer",
                                       }}
                                     >
                                       {stage}: {cnt}

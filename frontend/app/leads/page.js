@@ -67,7 +67,7 @@ function LeadsContent() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(searchParams.get("search") || "");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [stageF, setStageF] = useState("");
+  const [stageF, setStageF] = useState(searchParams.get("stage") || "");
   const [platformF, setPlatformF] = useState("");
   const [dateF, setDateF] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -412,12 +412,19 @@ function LeadsContent() {
     setBulkDeleting(false);
   };
 
+  // With a manual selection, exports exactly those leads (checkbox-driven
+  // "Export Selected"). With nothing selected, exports every lead matching
+  // the current filters instead — e.g. arriving here from the Team Lead
+  // Report's "Lost" card (stage=Lost in the URL) and exporting all of them
+  // without having to select hundreds of rows across pages by hand.
   const exportSelected = async () => {
-    if (selected.size === 0) return;
     setExporting(true);
     try {
       const res = await api.get("/leads/export-excel", {
-        params: { lead_ids: Array.from(selected).join(",") },
+        params:
+          selected.size > 0
+            ? { lead_ids: Array.from(selected).join(",") }
+            : filterParams,
         responseType: "blob",
       });
       const url = window.URL.createObjectURL(new Blob([res.data]));
@@ -428,8 +435,8 @@ function LeadsContent() {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-    } catch {
-      showToast("Failed to export leads. Please try again.", "error");
+    } catch (e) {
+      showToast(e?.response?.data?.error || "Failed to export leads. Please try again.", "error");
     }
     setExporting(false);
   };
@@ -527,6 +534,28 @@ function LeadsContent() {
               </button>
             ))}
           </div>
+          <button
+            onClick={exportSelected}
+            disabled={exporting}
+            title={selected.size > 0 ? `Export ${selected.size} selected lead${selected.size !== 1 ? "s" : ""}` : "Export every lead matching the current filters"}
+            style={{
+              background: "transparent",
+              color: "var(--text-secondary)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              padding: "9px 16px",
+              fontFamily: "var(--font-main)",
+              fontWeight: 600,
+              fontSize: 13,
+              cursor: exporting ? "not-allowed" : "pointer",
+              opacity: exporting ? 0.6 : 1,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            ⬇ {exporting ? "Exporting…" : selected.size > 0 ? `Export (${selected.size})` : "Export"}
+          </button>
           {isOwnerUser(user) && (
             <button
               onClick={() => router.push("/leads/trash")}
