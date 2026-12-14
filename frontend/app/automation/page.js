@@ -291,13 +291,27 @@ export default function AutomationPage() {
     }
     const cachedUser = localStorage.getItem("crm_user");
     const u = cachedUser ? JSON.parse(cachedUser) : null;
-    // Employees defer to the backend's own plan-feature check (it already
-    // gates every route) — only owners need the tab-level check here, same
-    // split Sidebar.js uses for its own hasPlanFeature.
-    if (u && u.role !== "superadmin" && !u.parent_id) {
-      api.get("/auth/subscription").then(({ data: s }) => setSub(s)).catch(() => {});
+    // A tenant can be on a plan with lead_sources but not automation (e.g.
+    // Pro) — /automation/credentials and /automation/triggers are gated on
+    // "automation" specifically, so calling them unconditionally 403s for
+    // that tenant, and the global axios interceptor hard-redirects to
+    // /plans?upgrade=1 on that error code before this page ever gets a
+    // chance to just hide the automation-only tabs itself. Employees defer
+    // to the subscription endpoint too — the plan gate is per-tenant, not
+    // per-employee, so an employee under a lead_sources-only tenant would
+    // hit the exact same 403/redirect if we skipped this for them.
+    if (u && u.role !== "superadmin") {
+      api
+        .get("/auth/subscription")
+        .then(({ data: s }) => {
+          setSub(s);
+          const feats = parsePlanFeatures(s) || [];
+          load(feats.includes("automation"));
+        })
+        .catch(() => load(false));
+    } else {
+      load(true);
     }
-    load();
   }, []);
 
   const planFeatures = parsePlanFeatures(sub);
@@ -390,12 +404,16 @@ export default function AutomationPage() {
     });
   };
 
-  const load = async () => {
+  // `canAutomation` is undefined (truthy-skipped) for a superadmin session
+  // or when the subscription lookup itself failed — in both cases we still
+  // try these calls and let the backend's own gate decide, same as before
+  // this fix existed.
+  const load = async (canAutomation = true) => {
     setLoading(true);
     try {
       const [cr, tr, wh, dp, dc, ma, cs, lc] = await Promise.all([
-        api.get("/automation/credentials"),
-        api.get("/automation/triggers"),
+        canAutomation ? api.get("/automation/credentials") : Promise.resolve({ data: {} }),
+        canAutomation ? api.get("/automation/triggers") : Promise.resolve({ data: [] }),
         api.get("/automation/webhook-urls").catch(() => ({ data: null })),
         api.get("/delivery/providers").catch(() => ({ data: [] })),
         api.get("/delivery/credentials").catch(() => ({ data: [] })),
