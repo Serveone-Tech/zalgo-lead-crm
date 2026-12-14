@@ -809,6 +809,25 @@ const initDB = async () => {
         created_at TIMESTAMP DEFAULT NOW()
       );
 
+      -- Super Admin-issued discount codes, sent by hand to a customer
+      -- asking for a deal. One-time use GLOBALLY (not per-customer) —
+      -- used_by_user_id/used_at get stamped the moment it's redeemed and
+      -- every later attempt (same or different customer) is rejected.
+      -- billing_cycle pins it to Monthly-only, Yearly-only, or either, so
+      -- a yearly-sized discount can never land on a monthly charge.
+      CREATE TABLE IF NOT EXISTS coupons (
+        id SERIAL PRIMARY KEY,
+        code VARCHAR(32) UNIQUE NOT NULL,
+        discount_type VARCHAR(10) NOT NULL DEFAULT 'percent', -- 'percent' | 'flat'
+        discount_value DECIMAL(10,2) NOT NULL,
+        billing_cycle VARCHAR(10) NOT NULL DEFAULT 'both', -- 'monthly' | 'yearly' | 'both'
+        created_by INTEGER,
+        used_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        used_at TIMESTAMP,
+        is_active BOOLEAN DEFAULT true,
+        created_at TIMESTAMP DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS password_otps (
         id SERIAL PRIMARY KEY,
         email VARCHAR(255) NOT NULL,
@@ -1038,6 +1057,14 @@ const initDB = async () => {
       // total-replacement semantic (that column is kept, unused, for the
       // one-time migration below, not dropped).
       `ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS superadmin_seat_override INTEGER`,
+      // Set when a coupon was redeemed on this subscription's current
+      // signup — `coupon_reverted` flips true once activateFromCharge has
+      // already scheduled the Razorpay subscription back to the normal
+      // full-price plan for cycle 2 onward, so a webhook retry (or the
+      // polling fallback racing it) never re-schedules the same change
+      // twice or re-marks an already-used coupon.
+      `ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS coupon_id INTEGER REFERENCES coupons(id) ON DELETE SET NULL`,
+      `ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS coupon_reverted BOOLEAN DEFAULT false`,
     ];
     for (const q of alterSubscriptionsBilling) {
       await client.query(q).catch((e) => console.log("alter skip:", e.message));

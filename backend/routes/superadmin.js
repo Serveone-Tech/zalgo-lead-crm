@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { pool } = require('../db');
 const { superadminAuth } = require('../middleware/auth');
 const { PERMISSION_KEYS } = require('../utils/permissions');
@@ -643,6 +644,76 @@ router.delete('/plans/:id', superadminAuth, async (req, res) => {
     await pool.query('DELETE FROM plans WHERE id=$1', [req.params.id]);
     res.json({ success: true });
   } catch { res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── Discount coupons ─────────────────────────────────────────────────
+// One-time-use codes a Super Admin hands out by hand to a customer asking
+// for a deal — see routes/payments.js for how redemption/first-cycle-only
+// discounting actually works.
+
+// Avoids 0/O/1/I so a code read aloud or typed by hand is never ambiguous.
+const COUPON_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function generateCouponCode() {
+  let code = '';
+  const bytes = crypto.randomBytes(8);
+  for (let i = 0; i < 8; i++) code += COUPON_ALPHABET[bytes[i] % COUPON_ALPHABET.length];
+  return `LEADLO-${code}`;
+}
+
+// ── GET all coupons
+router.get('/coupons', superadminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT c.*, u.name AS used_by_name, u.email AS used_by_email
+       FROM coupons c LEFT JOIN users u ON u.id = c.used_by_user_id
+       ORDER BY c.created_at DESC`,
+    );
+    res.json(result.rows);
+  } catch (e) { console.error(e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── POST create a coupon
+router.post('/coupons', superadminAuth, async (req, res) => {
+  const { discount_type, discount_value, billing_cycle } = req.body;
+  const type = discount_type === 'flat' ? 'flat' : 'percent';
+  const value = parseFloat(discount_value);
+  const cycle = ['monthly', 'yearly', 'both'].includes(billing_cycle) ? billing_cycle : 'both';
+  if (!value || value <= 0) return res.status(400).json({ error: 'Discount value must be greater than 0' });
+  if (type === 'percent' && value > 100) return res.status(400).json({ error: 'Percent discount cannot exceed 100' });
+  try {
+    let code, inserted;
+    // Vanishingly unlikely to collide (33^8 possibilities), but retry on
+    // the off chance rather than ever surfacing a raw unique-constraint
+    // error to the admin.
+    for (let attempt = 0; attempt < 5 && !inserted; attempt++) {
+      code = generateCouponCode();
+      try {
+        inserted = await pool.query(
+          `INSERT INTO coupons (code, discount_type, discount_value, billing_cycle, created_by)
+           VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+          [code, type, value, cycle, req.userId],
+        );
+      } catch (e) {
+        if (!/duplicate key/.test(e.message)) throw e;
+      }
+    }
+    if (!inserted) return res.status(500).json({ error: 'Could not generate a unique coupon code — try again' });
+    await logAdminAction(req.userId, 'coupon_create', 'coupon', inserted.rows[0].id, { code, discount_type: type, discount_value: value, billing_cycle: cycle });
+    res.json(inserted.rows[0]);
+  } catch (e) { console.error(e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── DELETE a coupon — only while still unused, so a redeemed coupon's
+// record (and the subscription row pointing at it) never dangles.
+router.delete('/coupons/:id', superadminAuth, async (req, res) => {
+  try {
+    const existing = await pool.query('SELECT * FROM coupons WHERE id=$1', [req.params.id]);
+    if (!existing.rows[0]) return res.status(404).json({ error: 'Coupon not found' });
+    if (existing.rows[0].used_at) return res.status(400).json({ error: 'This coupon has already been redeemed and cannot be deleted' });
+    await pool.query('DELETE FROM coupons WHERE id=$1', [req.params.id]);
+    await logAdminAction(req.userId, 'coupon_delete', 'coupon', req.params.id, { code: existing.rows[0].code });
+    res.json({ success: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'Server error' }); }
 });
 
 // ── POST update user subscription (upgrade/downgrade/cancel/extend)

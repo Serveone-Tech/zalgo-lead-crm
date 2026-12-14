@@ -17,7 +17,10 @@ const NAV_GROUPS = [
   },
   {
     section: "PLANS",
-    items: [{ label: "Plans", icon: "📋", href: "/superadmin/plans" }],
+    items: [
+      { label: "Plans", icon: "📋", href: "/superadmin/plans" },
+      { label: "Coupons", icon: "🏷️", href: "/superadmin/coupons" },
+    ],
   },
   {
     section: "BILLING",

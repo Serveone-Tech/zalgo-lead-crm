@@ -6,6 +6,9 @@ const mailer = require("../utils/mailer");
 const {
   getRazorpay,
   getOrCreateRazorpayPlan,
+  createOneOffRazorpayPlan,
+  validateCoupon,
+  applyCouponDiscount,
   getOrCreateRazorpayCustomer,
   activateFromCharge,
 } = require("../utils/razorpay-billing");
@@ -228,6 +231,42 @@ router.post("/addon/verify", auth, requireOwner, async (req, res) => {
   }
 });
 
+// ── POST preview a coupon's discount before actually subscribing ──────
+// Pure read — never marks the coupon used (that only happens on a real
+// charge succeeding, in activateFromCharge). Lets the /plans page show
+// "₹X → ₹Y" the moment someone types a code in, before they commit to
+// opening Razorpay Checkout.
+router.post("/coupon/validate", auth, requireOwner, async (req, res) => {
+  const { code, plan_id, billing_cycle } = req.body;
+  if (!code) return res.status(400).json({ error: "Coupon code required" });
+  const cycle = billing_cycle === "yearly" ? "yearly" : "monthly";
+  try {
+    const { coupon, error } = await validateCoupon(code, cycle);
+    if (error) return res.status(400).json({ error });
+
+    let preview = {};
+    if (plan_id) {
+      const planRes = await pool.query("SELECT * FROM plans WHERE id=$1 AND is_active=true", [plan_id]);
+      const plan = planRes.rows[0];
+      if (plan) {
+        const amount = parseFloat(cycle === "yearly" ? plan.price_yearly : plan.price_monthly);
+        preview = { original_amount: amount, discounted_amount: applyCouponDiscount(amount, coupon) };
+      }
+    }
+
+    res.json({
+      valid: true,
+      discount_type: coupon.discount_type,
+      discount_value: coupon.discount_value,
+      billing_cycle: coupon.billing_cycle,
+      ...preview,
+    });
+  } catch (e) {
+    console.error("Coupon validate failed:", e.message);
+    res.status(500).json({ error: "Could not validate coupon" });
+  }
+});
+
 // ── POST start a recurring subscription (Razorpay Subscriptions API) ──
 // Creates (or reuses) a Razorpay Customer + Plan + Subscription and hands
 // the frontend what it needs to open Checkout in subscription mode. Doesn't
@@ -238,7 +277,7 @@ router.post("/addon/verify", auth, requireOwner, async (req, res) => {
 router.post("/subscribe", auth, requireOwner, async (req, res) => {
   const razorpay = getRazorpay();
   if (!razorpay) return res.status(503).json({ error: "Online payment isn't set up yet — contact support." });
-  const { plan_id, billing_cycle } = req.body;
+  const { plan_id, billing_cycle, coupon_code } = req.body;
   if (!plan_id) return res.status(400).json({ error: "plan_id required" });
   try {
     const planRes = await pool.query("SELECT * FROM plans WHERE id=$1 AND is_active=true", [plan_id]);
@@ -251,6 +290,17 @@ router.post("/subscribe", auth, requireOwner, async (req, res) => {
       return res.status(400).json({ error: "This plan has no payable price — use the free trial instead." });
     }
 
+    // Re-validated here even if the frontend already called
+    // /coupon/validate — that was just a preview, never trusted for the
+    // actual charge amount.
+    let coupon = null;
+    if (coupon_code) {
+      const result = await validateCoupon(coupon_code, cycle);
+      if (result.error) return res.status(400).json({ error: result.error });
+      coupon = result.coupon;
+    }
+    const firstChargeAmount = coupon ? applyCouponDiscount(amount, coupon) : amount;
+
     const currentSubRes = await pool.query(
       "SELECT * FROM subscriptions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1",
       [req.userId],
@@ -260,7 +310,14 @@ router.post("/subscribe", auth, requireOwner, async (req, res) => {
     const userRes = await pool.query("SELECT id, name, email FROM users WHERE id=$1", [req.userId]);
     const userRow = userRes.rows[0];
 
-    const razorpayPlanId = await getOrCreateRazorpayPlan(plan, cycle);
+    // A coupon needs its own one-off Razorpay plan at the discounted price
+    // — getOrCreateRazorpayPlan's cache is shared across every tenant on
+    // this plan/cycle, so it can never be reused for a one-tenant discount.
+    // activateFromCharge schedules this subscription back onto the normal
+    // cached plan once the discounted first charge actually succeeds.
+    const razorpayPlanId = coupon
+      ? await createOneOffRazorpayPlan(plan, cycle, firstChargeAmount, `coupon ${coupon.code}`)
+      : await getOrCreateRazorpayPlan(plan, cycle);
     const customerId = await getOrCreateRazorpayCustomer(userRow, currentSub);
 
     // Still mid-trial? Don't charge today — the mandate is authorized now,
@@ -285,8 +342,8 @@ router.post("/subscribe", auth, requireOwner, async (req, res) => {
     // charge actually succeeds.
     if (currentSub) {
       await pool.query(
-        "UPDATE subscriptions SET razorpay_customer_id=$1, razorpay_subscription_id=$2 WHERE id=$3",
-        [customerId, subscription.id, currentSub.id],
+        "UPDATE subscriptions SET razorpay_customer_id=$1, razorpay_subscription_id=$2, coupon_id=$3, coupon_reverted=false WHERE id=$4",
+        [customerId, subscription.id, coupon?.id || null, currentSub.id],
       );
     }
 
@@ -296,6 +353,9 @@ router.post("/subscribe", auth, requireOwner, async (req, res) => {
       plan_name: plan.name,
       billing_cycle: cycle,
       starts_after_trial: !!startAt,
+      coupon_applied: coupon
+        ? { code: coupon.code, discount_type: coupon.discount_type, discount_value: coupon.discount_value, original_amount: amount, discounted_amount: firstChargeAmount }
+        : null,
     });
   } catch (e) {
     console.error("Razorpay subscribe failed:", e.message);

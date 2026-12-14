@@ -40,6 +40,55 @@ async function getOrCreateRazorpayPlan(plan, cycle) {
   return created.id;
 }
 
+// A coupon-discounted subscription needs its OWN Razorpay Plan object at
+// the discounted price — unlike getOrCreateRazorpayPlan's cache (shared by
+// every tenant on this plan/cycle), the discount is specific to this one
+// signup, so this is intentionally never cached/reused.
+async function createOneOffRazorpayPlan(plan, cycle, amount, label) {
+  const rzp = getRazorpay();
+  const created = await rzp.plans.create({
+    period: cycle === "yearly" ? "yearly" : "monthly",
+    interval: 1,
+    item: {
+      name: `LeadLo ${plan.name} (${cycle}) — ${label}`,
+      amount: Math.round(amount * 100),
+      currency: "INR",
+    },
+  });
+  return created.id;
+}
+
+// Looks up a coupon by code and checks every redemption rule EXCEPT
+// actually marking it used (that only happens once the first charge
+// genuinely succeeds — see activateFromCharge below) — so an abandoned
+// Checkout never burns a one-time code. `cycle` must be 'monthly' or
+// 'yearly'; a coupon pinned to one cycle is rejected for the other so a
+// yearly-sized discount can never land on a monthly charge.
+async function validateCoupon(code, cycle) {
+  if (!code?.trim()) return { coupon: null, error: "Coupon code required" };
+  const { rows } = await pool.query("SELECT * FROM coupons WHERE UPPER(code)=UPPER($1)", [code.trim()]);
+  const coupon = rows[0];
+  if (!coupon) return { coupon: null, error: "Invalid coupon code" };
+  if (!coupon.is_active) return { coupon: null, error: "This coupon is no longer active" };
+  if (coupon.used_at) return { coupon: null, error: "This coupon has already been used" };
+  if (coupon.billing_cycle !== "both" && coupon.billing_cycle !== cycle) {
+    return { coupon: null, error: `This coupon can only be used on the ${coupon.billing_cycle} billing cycle` };
+  }
+  return { coupon, error: null };
+}
+
+// Never lets a coupon zero out or go negative on a charge — Razorpay
+// requires a positive plan amount, and a 100%-off plan has no real way to
+// set up a recurring mandate against.
+function applyCouponDiscount(amount, coupon) {
+  if (!coupon) return amount;
+  const raw =
+    coupon.discount_type === "percent"
+      ? amount - (amount * parseFloat(coupon.discount_value)) / 100
+      : amount - parseFloat(coupon.discount_value);
+  return Math.max(Math.round(raw * 100) / 100, 1);
+}
+
 // One Razorpay Customer per tenant, reused across plan changes/renewals —
 // looked up from whatever the tenant's most recent subscription row
 // already has, since that's the only place it's stored.
@@ -86,6 +135,33 @@ async function activateFromCharge(row, { razorpaySubId, billingCycle, planId }) 
      WHERE id=$4`,
     [endsAt, razorpaySubId, planId || null, row.id],
   );
+
+  // This signup's first charge just succeeded on a coupon-discounted
+  // one-off plan (see createOneOffRazorpayPlan) — schedule the Razorpay
+  // subscription back onto the normal, full-price shared plan starting
+  // next cycle, and mark the coupon used. `coupon_reverted` guards against
+  // the webhook and the /subscription-status polling fallback racing each
+  // other and double-scheduling this (or double-burning the coupon).
+  if (row.coupon_id && !row.coupon_reverted) {
+    try {
+      const cycle = billingCycle || row.billing_cycle;
+      const planRow = await pool.query("SELECT * FROM plans WHERE id=$1", [planId || row.plan_id]);
+      const plan = planRow.rows[0];
+      if (plan) {
+        const rzp = getRazorpay();
+        const normalPlanId = await getOrCreateRazorpayPlan(plan, cycle);
+        await rzp.subscriptions.update(razorpaySubId, { plan_id: normalPlanId, schedule_change_at: "cycle_end" });
+      }
+      await pool.query("UPDATE subscriptions SET coupon_reverted=true WHERE id=$1", [row.id]);
+      await pool.query(
+        "UPDATE coupons SET used_by_user_id=$1, used_at=NOW() WHERE id=$2 AND used_at IS NULL",
+        [row.user_id, row.coupon_id],
+      );
+    } catch (e) {
+      console.error("Coupon revert-to-normal-price failed:", e.message);
+    }
+  }
+
   const u = await pool.query("SELECT name, email FROM users WHERE id=$1", [row.user_id]);
   const plan = await pool.query("SELECT name FROM plans WHERE id=$1", [planId || row.plan_id]);
   if (u.rows[0] && plan.rows[0]) {
@@ -97,6 +173,9 @@ async function activateFromCharge(row, { razorpaySubId, billingCycle, planId }) 
 module.exports = {
   getRazorpay,
   getOrCreateRazorpayPlan,
+  createOneOffRazorpayPlan,
+  validateCoupon,
+  applyCouponDiscount,
   getOrCreateRazorpayCustomer,
   findSubscriptionByRazorpayId,
   activateFromCharge,

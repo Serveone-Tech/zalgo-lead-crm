@@ -32,6 +32,10 @@ export default function PlansPage() {
   const [toast, setToast] = useState(null);
   const [upgradePrompt, setUpgradePrompt] = useState(false);
   const [isEmployee, setIsEmployee] = useState(false);
+  const [couponCode, setCouponCode] = useState("");
+  const [couponStatus, setCouponStatus] = useState("idle"); // idle | checking | valid | invalid
+  const [couponError, setCouponError] = useState("");
+  const [couponInfo, setCouponInfo] = useState(null); // { discount_type, discount_value }
 
   useEffect(() => {
     if (!localStorage.getItem("crm_token")) {
@@ -75,6 +79,49 @@ export default function PlansPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  // A coupon was validated for whichever billing cycle was selected at the
+  // time — switching Monthly/Yearly afterward could silently carry a
+  // monthly-only discount onto a yearly charge (or vice versa), so any
+  // applied coupon is cleared the moment the cycle changes and has to be
+  // re-applied (the backend re-validates it against the new cycle too
+  // either way — this is just so the UI doesn't show a stale "applied"
+  // state).
+  useEffect(() => {
+    setCouponStatus("idle");
+    setCouponInfo(null);
+    setCouponError("");
+  }, [billing]);
+
+  const applyCoupon = async () => {
+    if (!couponCode.trim()) return;
+    setCouponStatus("checking");
+    setCouponError("");
+    try {
+      const { data } = await axios.post(
+        `${BASE}/payments/coupon/validate`,
+        { code: couponCode.trim(), billing_cycle: billing },
+        { headers: authHeaders() },
+      );
+      setCouponInfo(data);
+      setCouponStatus("valid");
+    } catch (err) {
+      setCouponError(err.response?.data?.error || "Invalid coupon code");
+      setCouponStatus("invalid");
+      setCouponInfo(null);
+    }
+  };
+
+  // Mirrors the backend's applyCouponDiscount — purely a display preview
+  // here, the real amount is always computed and enforced server-side.
+  const previewDiscounted = (amount) => {
+    if (!couponInfo) return amount;
+    const raw =
+      couponInfo.discount_type === "percent"
+        ? amount - (amount * parseFloat(couponInfo.discount_value)) / 100
+        : amount - parseFloat(couponInfo.discount_value);
+    return Math.max(Math.round(raw * 100) / 100, 1);
   };
 
   const subscribe = async (plan) => {
@@ -147,7 +194,11 @@ export default function PlansPage() {
       }
       const { data: sub } = await axios.post(
         `${BASE}/payments/subscribe`,
-        { plan_id: plan.id, billing_cycle: billing },
+        {
+          plan_id: plan.id,
+          billing_cycle: billing,
+          ...(couponStatus === "valid" ? { coupon_code: couponCode.trim() } : {}),
+        },
         { headers: authHeaders() },
       );
 
@@ -584,6 +635,60 @@ export default function PlansPage() {
           </div>
         </div>
 
+        {/* Coupon code */}
+        <div style={{ maxWidth: 380, margin: "0 auto 32px" }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              value={couponCode}
+              onChange={(e) => {
+                setCouponCode(e.target.value.toUpperCase());
+                setCouponStatus("idle");
+                setCouponInfo(null);
+                setCouponError("");
+              }}
+              onKeyDown={(e) => e.key === "Enter" && applyCoupon()}
+              placeholder="Have a coupon code?"
+              style={{
+                flex: 1,
+                padding: "10px 12px",
+                borderRadius: 8,
+                border: `1px solid ${couponStatus === "invalid" ? "var(--danger)" : couponStatus === "valid" ? "var(--success)" : "var(--border)"}`,
+                background: "var(--bg-card)",
+                color: "var(--text-primary)",
+                fontSize: 13,
+                outline: "none",
+                textTransform: "uppercase",
+              }}
+            />
+            <button
+              onClick={applyCoupon}
+              disabled={!couponCode.trim() || couponStatus === "checking"}
+              style={{
+                padding: "10px 18px",
+                borderRadius: 8,
+                border: "none",
+                background: couponStatus === "valid" ? "var(--success)" : "var(--teal)",
+                color: "#fff",
+                fontFamily: "var(--font-main)",
+                fontWeight: 600,
+                fontSize: 13,
+                cursor: !couponCode.trim() || couponStatus === "checking" ? "not-allowed" : "pointer",
+                opacity: !couponCode.trim() ? 0.6 : 1,
+              }}
+            >
+              {couponStatus === "checking" ? "Checking..." : couponStatus === "valid" ? "Applied ✓" : "Apply"}
+            </button>
+          </div>
+          {couponStatus === "valid" && couponInfo && (
+            <div style={{ fontSize: 12, color: "var(--success)", marginTop: 6, textAlign: "center" }}>
+              ✓ {couponInfo.discount_type === "percent" ? `${couponInfo.discount_value}% off` : `₹${couponInfo.discount_value} off`} your first {billing} payment
+            </div>
+          )}
+          {couponStatus === "invalid" && (
+            <div style={{ fontSize: 12, color: "var(--danger)", marginTop: 6, textAlign: "center" }}>{couponError}</div>
+          )}
+        </div>
+
         {/* Plan cards */}
         <div
           style={{
@@ -694,6 +799,11 @@ export default function PlansPage() {
                       </div>
                     ) : (
                       <div>
+                        {couponStatus === "valid" && (
+                          <div style={{ fontSize: 13, color: "var(--text-muted)", textDecoration: "line-through", marginBottom: 2 }}>
+                            ₹{Number(price).toLocaleString()}
+                          </div>
+                        )}
                         <span
                           style={{
                             fontFamily: "var(--font-main)",
@@ -713,13 +823,16 @@ export default function PlansPage() {
                             color: accentColor,
                           }}
                         >
-                          {Number(price).toLocaleString()}
+                          {Number(couponStatus === "valid" ? previewDiscounted(price) : price).toLocaleString()}
                         </span>
                         <span
                           style={{ fontSize: 12, color: "var(--text-muted)" }}
                         >
                           /{billing === "yearly" ? "yr" : "mo"}
                         </span>
+                        {couponStatus === "valid" && (
+                          <div style={{ fontSize: 10.5, color: "var(--success)", marginTop: 2 }}>first payment only</div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -788,14 +901,15 @@ export default function PlansPage() {
                         : isCurrentPlan && cardState.tone === "warn"
                           ? "var(--warn)"
                           : accentColor;
+                    const payPrice = couponStatus === "valid" ? previewDiscounted(price) : price;
                     const label = subscribing === plan.id
                       ? "Processing..."
                       : isCurrentPlan
                         ? cardState.action === "payNow" && cardState.label === "activate"
-                          ? `Pay ₹${Math.round(price).toLocaleString("en-IN")} — Activate`
+                          ? `Pay ₹${Math.round(payPrice).toLocaleString("en-IN")} — Activate`
                           : cardState.label
                         : isPaidAction
-                          ? `Pay ₹${Math.round(price).toLocaleString("en-IN")} — Activate`
+                          ? `Pay ₹${Math.round(payPrice).toLocaleString("en-IN")} — Activate`
                           : plan.is_free
                             ? `Start ${plan.trial_days}-Day Free Trial`
                             : "Subscribe Now";
