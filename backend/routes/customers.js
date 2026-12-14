@@ -88,7 +88,7 @@ function customerAggCTE(visClause) {
 // off latest_order_stage / latest_order_stage_changed_at, which only exist
 // post-aggregation). Mirrors the page's old client-side `filtered` useMemo.
 function buildCustomerFilterClause(query, startIndex) {
-  const { search, stage, dateFrom, dateTo } = query;
+  const { search, stage, dateFrom, dateTo, assignee } = query;
   const conditions = [];
   const params = [];
   let idx = startIndex;
@@ -101,6 +101,13 @@ function buildCustomerFilterClause(query, startIndex) {
   if (stage) {
     params.push(stage);
     conditions.push(`latest_order_stage=$${idx}`);
+    idx++;
+  }
+  if (assignee === "__unassigned__") {
+    conditions.push(`assigned_to IS NULL`);
+  } else if (assignee) {
+    params.push(parseInt(assignee));
+    conditions.push(`assigned_to=$${idx}`);
     idx++;
   }
   // With a stage picked, the date range means "entered that stage on this
@@ -223,7 +230,7 @@ router.get("/due/upcoming", auth, requireSubscription, requirePlanFeature("custo
 // filter does: stage_changed_at once a stage is picked, else delivered_at.
 router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature("customers"), requirePermission("view_customers"), async (req, res) => {
   try {
-    const { from, to, stage, search } = req.query;
+    const { from, to, stage, search, assignee } = req.query;
 
     const params = [req.tenantId];
     const conditions = ["co.deleted_at IS NULL"];
@@ -250,6 +257,12 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
       params.push(`%${search}%`);
       const idx = params.length;
       conditions.push(`(c.name ILIKE $${idx} OR c.phone ILIKE $${idx} OR c.email ILIKE $${idx} OR co.tracking_id ILIKE $${idx})`);
+    }
+    if (assignee === "__unassigned__") {
+      conditions.push(`c.assigned_to IS NULL`);
+    } else if (assignee) {
+      params.push(parseInt(assignee));
+      conditions.push(`c.assigned_to = $${params.length}`);
     }
 
     const vis = visibilityClause(req, params.length + 1);

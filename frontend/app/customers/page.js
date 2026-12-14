@@ -55,6 +55,8 @@ export default function CustomersPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [stageFilter, setStageFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [employees, setEmployees] = useState([]);
   const [orderStages, setOrderStages] = useState([]);
   const [stageChanging, setStageChanging] = useState(null);
   const [showReportModal, setShowReportModal] = useState(false);
@@ -89,6 +91,10 @@ export default function CustomersPage() {
     api
       .get("/order-stages")
       .then((r) => setOrderStages(r.data))
+      .catch(() => {});
+    api
+      .get("/employees/list")
+      .then((r) => setEmployees(r.data))
       .catch(() => {});
   }, []);
 
@@ -160,6 +166,7 @@ export default function CustomersPage() {
           from: reportFrom || undefined,
           to: reportTo || undefined,
           stage: stageFilter || undefined,
+          assignee: assigneeFilter || undefined,
           search: search || undefined,
         },
         responseType: "blob",
@@ -187,6 +194,7 @@ export default function CustomersPage() {
   const filterParams = {
     search: debouncedSearch || undefined,
     stage: stageFilter || undefined,
+    assignee: assigneeFilter || undefined,
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
   };
@@ -524,6 +532,30 @@ export default function CustomersPage() {
             <option key={s.id} value={s.name}>{s.name}</option>
           ))}
         </select>
+        {employees.length > 0 && (
+          <select
+            value={assigneeFilter}
+            onChange={(e) => setAssigneeFilter(e.target.value)}
+            title="Filter by assigned employee"
+            style={{
+              padding: "10px 12px",
+              background: "var(--bg-card)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              color: assigneeFilter ? "var(--text-primary)" : "var(--text-muted)",
+              fontSize: 13,
+              outline: "none",
+              fontFamily: "var(--font-main)",
+              cursor: "pointer",
+            }}
+          >
+            <option value="">All Employees</option>
+            <option value="__unassigned__">Unassigned</option>
+            {employees.map((e) => (
+              <option key={e.id} value={String(e.id)}>{e.name}</option>
+            ))}
+          </select>
+        )}
         <div
           style={{
             display: "flex",
