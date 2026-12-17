@@ -58,6 +58,9 @@ function customerAggCTE(visClause) {
       (SELECT co3.id FROM customer_orders co3
        WHERE co3.customer_id=c.id AND co3.deleted_at IS NULL
        ORDER BY co3.created_at DESC LIMIT 1) AS latest_order_id,
+      (SELECT co3.created_at FROM customer_orders co3
+       WHERE co3.customer_id=c.id AND co3.deleted_at IS NULL
+       ORDER BY co3.created_at DESC LIMIT 1) AS latest_order_created_at,
       (SELECT co3.stage FROM customer_orders co3
        WHERE co3.customer_id=c.id AND co3.deleted_at IS NULL
        ORDER BY co3.created_at DESC LIMIT 1) AS latest_order_stage,
@@ -309,6 +312,7 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
     const result = await pool.query(
       `SELECT
          ${dateBasisExpr} AS report_date,
+         co.created_at AS order_created_at,
          c.name AS customer_name,
          c.phone AS customer_phone,
          co.stage AS order_stage,
@@ -345,6 +349,7 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
     const sheet = workbook.addWorksheet("Sales Report");
     sheet.columns = [
       { header: "Date", key: "report_date", width: 18 },
+      { header: "Order Created On", key: "order_created_at", width: 18 },
       { header: "Stage", key: "order_stage", width: 14 },
       { header: "Customer Name", key: "customer_name", width: 24 },
       { header: "Mobile Number", key: "customer_phone", width: 16 },
@@ -367,6 +372,7 @@ router.get("/reports/sales-excel", auth, requireSubscription, requirePlanFeature
     for (const row of result.rows) {
       sheet.addRow({
         report_date: row.report_date ? row.report_date.split("T")[0] : "",
+        order_created_at: row.order_created_at ? row.order_created_at.split("T")[0] : "",
         order_stage: row.order_stage || "",
         customer_name: row.customer_name,
         customer_phone: row.customer_phone || "",

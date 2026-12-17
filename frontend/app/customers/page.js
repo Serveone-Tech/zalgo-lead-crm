@@ -924,6 +924,11 @@ export default function CustomersPage() {
                                 {c.latest_order_payment_type === "cod" ? "COD" : "Prepaid"}
                               </span>
                             </div>
+                            {c.latest_order_created_at && (
+                              <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2 }}>
+                                Placed {fmtDate(c.latest_order_created_at)}
+                              </div>
+                            )}
                             {c.latest_order_tracking_id && (
                               <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2 }}>
                                 {c.latest_order_tracking_id}
