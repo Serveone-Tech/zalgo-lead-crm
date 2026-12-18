@@ -255,7 +255,7 @@ router.get("/sidebar-counts", auth, requireSubscription, requirePlanFeature("cor
         ? pool.query(
             `SELECT id, name, phone, notes, last_message, follow_up_date FROM leads
              WHERE user_id=$1 AND UPPER(stage) NOT IN ('CLOSED','LOST','CONVERTED')
-               AND follow_up_date < NOW() AND assigned_to=$2
+               AND follow_up_date < NOW() AND assigned_to=$2 AND deleted_at IS NULL
              ORDER BY follow_up_date DESC LIMIT 50`,
             [req.tenantId, req.user.id],
           )
