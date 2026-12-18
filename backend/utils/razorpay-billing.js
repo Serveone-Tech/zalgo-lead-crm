@@ -17,6 +17,17 @@ function getRazorpay() {
   return razorpay;
 }
 
+// The razorpay Node SDK throws error objects shaped like
+// { statusCode, error: { code, description, ... } } instead of a normal
+// Error — logging `e.message` on one of these always prints "undefined",
+// hiding the actual reason (bad request shape, a plan/customer id that
+// doesn't exist, etc.) behind a useless log line. Every catch block in
+// this file and routes/payments.js that logs a Razorpay SDK error should
+// go through this instead of raw `e.message`.
+function razorpayErrorMessage(e) {
+  return e?.error?.description || e?.message || JSON.stringify(e);
+}
+
 // Razorpay's own Plan object (amount + billing interval) is separate from
 // this app's `plans` row (features/limits) — created once per (plan,
 // cycle) combo on first use and cached on the plans row so every future
@@ -158,7 +169,7 @@ async function activateFromCharge(row, { razorpaySubId, billingCycle, planId }) 
         [row.user_id, row.coupon_id],
       );
     } catch (e) {
-      console.error("Coupon revert-to-normal-price failed:", e.message);
+      console.error("Coupon revert-to-normal-price failed:", razorpayErrorMessage(e));
     }
   }
 
@@ -172,6 +183,7 @@ async function activateFromCharge(row, { razorpaySubId, billingCycle, planId }) 
 
 module.exports = {
   getRazorpay,
+  razorpayErrorMessage,
   getOrCreateRazorpayPlan,
   createOneOffRazorpayPlan,
   validateCoupon,

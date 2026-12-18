@@ -5,6 +5,7 @@ const { auth } = require("../middleware/auth");
 const mailer = require("../utils/mailer");
 const {
   getRazorpay,
+  razorpayErrorMessage,
   getOrCreateRazorpayPlan,
   createOneOffRazorpayPlan,
   validateCoupon,
@@ -72,7 +73,7 @@ router.post("/create-order", auth, requireOwner, async (req, res) => {
       billing_cycle: cycle,
     });
   } catch (e) {
-    console.error("Razorpay create-order failed:", e.message);
+    console.error("Razorpay create-order failed:", razorpayErrorMessage(e));
     res.status(500).json({ error: "Could not start payment. Please try again." });
   }
 });
@@ -131,7 +132,7 @@ router.post("/verify", auth, requireOwner, async (req, res) => {
 
     res.json({ success: true, plan_name: plan?.name, ends_at });
   } catch (e) {
-    console.error("Razorpay verify failed:", e.message);
+    console.error("Razorpay verify failed:", razorpayErrorMessage(e));
     res.status(500).json({ error: "Could not verify payment" });
   }
 });
@@ -180,7 +181,7 @@ router.post("/addon/create-order", auth, requireOwner, async (req, res) => {
       seats,
     });
   } catch (e) {
-    console.error("Razorpay addon create-order failed:", e.message);
+    console.error("Razorpay addon create-order failed:", razorpayErrorMessage(e));
     res.status(500).json({ error: "Could not start payment. Please try again." });
   }
 });
@@ -226,7 +227,7 @@ router.post("/addon/verify", auth, requireOwner, async (req, res) => {
 
     res.json({ success: true, seats_added: purchase.seats_added, new_limit: newLimit, expires_at: expiresAt });
   } catch (e) {
-    console.error("Razorpay addon verify failed:", e.message);
+    console.error("Razorpay addon verify failed:", razorpayErrorMessage(e));
     res.status(500).json({ error: "Could not verify payment" });
   }
 });
@@ -358,7 +359,7 @@ router.post("/subscribe", auth, requireOwner, async (req, res) => {
         : null,
     });
   } catch (e) {
-    console.error("Razorpay subscribe failed:", e.message);
+    console.error("Razorpay subscribe failed:", razorpayErrorMessage(e));
     res.status(500).json({ error: "Could not start subscription. Please try again." });
   }
 });
@@ -399,7 +400,7 @@ router.get("/subscription-status", auth, requireOwner, async (req, res) => {
 
     res.json({ status: "pending", razorpay_status: live.status });
   } catch (e) {
-    console.error("Razorpay subscription-status failed:", e.message);
+    console.error("Razorpay subscription-status failed:", razorpayErrorMessage(e));
     res.status(500).json({ error: "Could not check subscription status" });
   }
 });
@@ -423,7 +424,7 @@ router.post("/cancel", auth, requireOwner, async (req, res) => {
     const razorpay = getRazorpay();
     if (razorpay) {
       await razorpay.subscriptions.cancel(row.razorpay_subscription_id, { cancel_at_cycle_end: 1 }).catch((e) => {
-        console.error("Razorpay cancel failed:", e.message);
+        console.error("Razorpay cancel failed:", razorpayErrorMessage(e));
       });
     }
     await pool.query("UPDATE subscriptions SET cancel_at_period_end=true WHERE id=$1", [row.id]);
