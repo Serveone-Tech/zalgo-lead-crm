@@ -892,44 +892,60 @@ function PlanChip({ sub }) {
 
   const billing = sub.billing_cycle === "yearly" ? "Yearly" : sub.billing_cycle === "trial" ? "Trial" : "Monthly";
 
-  return (
-    <div style={{
-      margin: "0 10px 6px",
-      padding: "10px 12px",
-      background: dimColor,
-      border: `1px solid ${color}44`,
-      borderRadius: 10,
-      cursor: "default",
-    }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 5 }}>
-        <span style={{
-          fontFamily: "var(--font-main)", fontWeight: 700, fontSize: 12,
-          color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-        }}>
-          {sub.plan_name || "Plan"}
-        </span>
-        <span style={{
-          fontSize: 9, fontWeight: 700, color, background: color + "22",
-          borderRadius: 20, padding: "2px 6px", fontFamily: "var(--font-main)",
-          textTransform: "uppercase", letterSpacing: "0.05em", flexShrink: 0, marginLeft: 6,
-        }}>
-          {sub.status === "trialing" ? "Trial" : isPastDue ? "Payment issue" : billing}
-        </span>
-      </div>
-      {isPastDue ? (
+  const chipStyle = {
+    display: "block",
+    margin: "0 10px 6px",
+    padding: "10px 12px",
+    background: dimColor,
+    border: `1px solid ${color}44`,
+    borderRadius: 10,
+    textDecoration: "none",
+  };
+
+  const header = (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 5 }}>
+      <span style={{
+        fontFamily: "var(--font-main)", fontWeight: 700, fontSize: 12,
+        color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+      }}>
+        {sub.plan_name || "Plan"}
+      </span>
+      <span style={{
+        fontSize: 9, fontWeight: 700, color, background: color + "22",
+        borderRadius: 20, padding: "2px 6px", fontFamily: "var(--font-main)",
+        textTransform: "uppercase", letterSpacing: "0.05em", flexShrink: 0, marginLeft: 6,
+      }}>
+        {sub.status === "trialing" ? "Trial" : isPastDue ? "Payment issue" : billing}
+      </span>
+    </div>
+  );
+
+  // Past-due gets its own more specific link (fix the payment, not browse
+  // plans) — nesting that inside a Link to /plans would mean an <a> inside
+  // an <a>, invalid HTML and broken navigation, so this case stays a plain
+  // (non-linking) div instead of the clickable-chip-to-/plans case below.
+  if (isPastDue) {
+    return (
+      <div style={{ ...chipStyle, cursor: "default" }}>
+        {header}
         <a href="/settings?tab=billing" style={{ fontSize: 10, color, fontWeight: 700, textDecoration: "underline" }}>
           Your last payment failed — update your card
         </a>
-      ) : (
-        <div style={{ fontSize: 10, color: "var(--text-muted)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <span>{fmtExpiry ? `Expires ${fmtExpiry}` : "No expiry"}</span>
-          {daysLeft !== null && (
-            <span style={{ fontWeight: 700, color, fontSize: 10 }}>
-              {daysLeft <= 0 ? "Today" : `${daysLeft}d left`}
-            </span>
-          )}
-        </div>
-      )}
-    </div>
+      </div>
+    );
+  }
+
+  return (
+    <Link href="/plans" title="View or change your plan" style={{ ...chipStyle, cursor: "pointer" }}>
+      {header}
+      <div style={{ fontSize: 10, color: "var(--text-muted)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span>{fmtExpiry ? `Expires ${fmtExpiry}` : "No expiry"}</span>
+        {daysLeft !== null && (
+          <span style={{ fontWeight: 700, color, fontSize: 10 }}>
+            {daysLeft <= 0 ? "Today" : `${daysLeft}d left`}
+          </span>
+        )}
+      </div>
+    </Link>
   );
 }

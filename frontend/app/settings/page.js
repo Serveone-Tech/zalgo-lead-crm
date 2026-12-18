@@ -1410,6 +1410,17 @@ export default function SettingsPage() {
               {addonMsg && (
                 <div style={{ marginTop: 12, fontSize: 12.5, color: 'var(--success)', fontWeight: 600 }}>{addonMsg}</div>
               )}
+              <button
+                onClick={() => router.push('/plans')}
+                style={{
+                  marginTop: 14, padding: '9px 18px', borderRadius: 8,
+                  background: 'transparent', border: '1px solid var(--border)',
+                  color: 'var(--teal-light)', fontFamily: 'var(--font-main)',
+                  fontWeight: 600, fontSize: 12.5, cursor: 'pointer',
+                }}
+              >
+                View / Change Plan →
+              </button>
             </Card>
             <Card title="Team Seats">
               {(() => {
