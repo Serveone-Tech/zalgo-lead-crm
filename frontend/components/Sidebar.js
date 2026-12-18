@@ -2,7 +2,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api, { refreshUser } from "../lib/api";
 import { hasPerm, isOwnerUser } from "../lib/permissions";
 import { parsePlanFeatures, makeHasPlanFeature } from "../lib/plan-features";
@@ -130,12 +130,24 @@ export default function Sidebar() {
     } catch {}
   };
 
-  // Queues whichever due leads haven't already been surfaced for their
-  // current follow_up_date — a lead rescheduled to a new time clears its
-  // old dismiss entry automatically (the stored date no longer matches),
-  // but re-polling the same still-due lead every 60s does not re-queue it.
-  // Marked dismissed immediately (not on resolve) so a failed/slow action
-  // can't cause the same lead to be queued twice by the next poll tick.
+  // In-flight dedup only — NOT persisted. Keeps a lead already sitting in
+  // followUpQueue from being added a second time by the next 60s poll
+  // while the employee hasn't acted on it yet. Deliberately in-memory
+  // (a ref, not localStorage): persisting "shown" at queue-time, instead of
+  // only once actually resolved, was the bug that made this popup "never
+  // appear" in practice — any page navigation/refresh before the employee
+  // got to click Follow Up Now or Ignore (routine, on an actively-used CRM)
+  // remounts this component and wipes followUpQueue from memory, but a
+  // persisted dismiss entry would permanently suppress that lead's popup
+  // from then on, with the employee never having actually seen or resolved
+  // it. Now dismissed_followups (localStorage) is only ever written in
+  // resolveFollowUp below, once an action genuinely completes.
+  const inFlightRef = useRef(new Set());
+
+  // Queues whichever due leads aren't already in the popup queue and
+  // haven't already been resolved for their current follow_up_date — a
+  // lead rescheduled to a new time clears its old dismiss entry
+  // automatically (the stored date no longer matches).
   const handleDueLeads = (dueLeads) => {
     // Read the role fresh from localStorage rather than the `user` state
     // closure — this runs from a useEffect with an empty dep array (mount
@@ -150,26 +162,30 @@ export default function Sidebar() {
     if (currentUser?.role !== "employee") return;
 
     const dismissed = getDismissedFollowups();
-    const newlyDue = dueLeads.filter((l) => dismissed[l.id] !== l.follow_up_date);
+    const newlyDue = dueLeads.filter(
+      (l) => dismissed[l.id] !== l.follow_up_date && !inFlightRef.current.has(l.id),
+    );
     if (newlyDue.length === 0) return;
 
-    const next = { ...dismissed };
-    newlyDue.forEach((l) => { next[l.id] = l.follow_up_date; });
-    setDismissedFollowups(next);
-
+    newlyDue.forEach((l) => inFlightRef.current.add(l.id));
     setFollowUpQueue((q) => [...q, ...newlyDue]);
   };
 
-  const resolveFollowUp = () => setFollowUpQueue((q) => q.slice(1));
+  const resolveFollowUp = (lead) => {
+    inFlightRef.current.delete(lead.id);
+    const dismissed = getDismissedFollowups();
+    setDismissedFollowups({ ...dismissed, [lead.id]: lead.follow_up_date });
+    setFollowUpQueue((q) => q.slice(1));
+  };
 
   const handleFollowUpNow = (lead) => {
-    resolveFollowUp();
+    resolveFollowUp(lead);
     router.push(`/leads?openLead=${lead.id}`);
   };
 
   const handleIgnoreFollowUp = async (lead, reason) => {
     await api.post(`/leads/${lead.id}/ignore-followup`, { reason });
-    resolveFollowUp();
+    resolveFollowUp(lead);
   };
 
   const logout = () => {
